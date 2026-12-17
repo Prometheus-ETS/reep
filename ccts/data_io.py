@@ -16,6 +16,7 @@ FIRM_OPTIONAL = ["p_y", "elasticity", "margin"]
 TECH_REQUIRED = ["sector", "tech", "mac"]   # plus one of delta_e or potential
 
 DEFAULTS = {"p_y": 100.0, "elasticity": 0.5, "margin": 0.10}
+PLAIN = {"p_y": "Selling price", "elasticity": "How much production responds", "margin": "Profit margin"}
 
 TOY_DIR = Path(__file__).resolve().parents[1] / "data" / "toy"
 
@@ -61,7 +62,7 @@ def complete_firms(firms: pd.DataFrame, defaults: pd.DataFrame) -> tuple[pd.Data
         missing = f[col].isna()
         if missing.any():
             f.loc[missing, col] = f.loc[missing, "sector"].map(d[col])
-            notes.append(f"{col}: sector default used for {int(missing.sum())} of {len(f)} firms")
+            notes.append(f"{PLAIN[col]}: sector value used for {int(missing.sum())} of {len(f)} firms")
         f[col] = f[col].astype(float)
     return f, notes
 
@@ -77,7 +78,8 @@ def complete_techs(techs: pd.DataFrame, firms: pd.DataFrame) -> tuple[pd.DataFra
         need = t["delta_e"].isna() & t["potential"].notna()
         t.loc[need, "delta_e"] = t.loc[need, "potential"] / t.loc[need, "sector"].map(q_by_sector)
         if need.any():
-            notes.append(f"delta_e computed from abatement potential and sector output for {int(need.sum())} technologies")
+            notes.append(f"Cut per tonne of product worked out from total potential and sector production "
+                         f"for {int(need.sum())} abatement options")
     t["delta_e"] = t["delta_e"].astype(float)
     return t[["sector", "tech", "mac", "delta_e"]], notes
 
@@ -139,8 +141,9 @@ def sector_reach(firms: pd.DataFrame, techs: pd.DataFrame) -> list[str]:
     for s, g in firms.groupby("sector"):
         req = ((g["e_b"] - g["e_t"]) * g["q0"]).sum() / g["q0"].sum()
         if s in full and full[s] < req:
-            msgs.append(f"Sector {s}: its whole MACC ({full[s]:.3f}) is smaller than its average required "
-                        f"cut ({req:.3f}). It will be a net buyer at any price.")
+            msgs.append(f"Sector {s}: even using every abatement option, firms cannot reach their targets on "
+                        f"average (options cut {full[s]:.3f}, targets need {req:.3f} per unit). "
+                        f"The sector will buy credits at any price.")
     return msgs
 
 
@@ -163,3 +166,34 @@ def to_latex(df: pd.DataFrame, caption: str = "", label: str = "", digits: int =
         lines.append(" & ".join(fmt(v) for v in row.tolist()) + r" \\")
     lines += [r"\bottomrule", r"\end{tabular}", r"\end{table}"]
     return "\n".join(lines)
+
+
+# ------------------------------------------------------------------ data guide
+# One row per column the upload may contain. "Type" separates measured data from assumptions.
+FIRM_GUIDE = pd.DataFrame([
+    ["firm_id", "Required", "Data", "Firm name or code", "Text", "A1"],
+    ["sector", "Required", "Data", "Sector name. Must match the sector names in the technology file", "Text", "Cement"],
+    ["q0", "Required", "Data", "Production in the base year", "Million tonnes of product (or another unit, used throughout)", "10"],
+    ["e_b", "Required", "Data", "Emissions per unit of production in the base year (baseline GEI)", "tCO2e per tonne of product", "0.70"],
+    ["e_t", "Required", "Data", "Target emissions per unit of production (target GEI)", "tCO2e per tonne of product", "0.665"],
+    ["p_y", "Optional", "Assumption", "Selling price of the product", "USD per tonne of product", "60"],
+    ["elasticity", "Optional", "Assumption", "How much production changes when costs change. 0 means production never changes", "Number, usually 0 to 2", "0.5"],
+    ["margin", "Optional", "Assumption", "Profit as a share of sales", "Number between 0 and 1", "0.10"],
+], columns=["Column name", "Required?", "Type", "What it means", "Unit", "Example"])
+
+TECH_GUIDE = pd.DataFrame([
+    ["sector", "Required", "Data", "Sector the option belongs to. Must match a sector in the firm file", "Text", "Cement"],
+    ["tech", "Required", "Data", "Name of the abatement option", "Text", "Waste heat recovery"],
+    ["mac", "Required", "Data or assumption", "Cost of cutting one tonne of CO2e with this option", "USD per tCO2e", "15"],
+    ["delta_e", "One of these two", "Data or assumption", "Cut in emissions per unit of production if a firm uses this option", "tCO2e per tonne of product", "0.03"],
+    ["potential", "One of these two", "Data or assumption", "Total emissions this option can cut across the whole sector. Used only if delta_e is empty", "Million tCO2e", "0.6"],
+], columns=["Column name", "Required?", "Type", "What it means", "Unit", "Example"])
+
+UPLOAD_RULES = [
+    "Upload two files: one for firms, one for abatement options (technologies).",
+    "Each file can be CSV or Excel. For Excel, only the first sheet is read.",
+    "Column names must be written exactly as in the tables below, in lower case. Extra columns are ignored.",
+    "One row per firm in the firm file, and one row per abatement option in the technology file.",
+    "Use the same unit of production throughout (for example, million tonnes of product).",
+    "Optional columns can be left out or left empty. The tool then uses the sector values in the Assumptions tab.",
+]

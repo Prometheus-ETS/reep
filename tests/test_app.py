@@ -23,12 +23,12 @@ def test_app_runs_on_toy_data():
     at = run_app()
     assert not at.exception
     assert at.metric[0].value == "$40.00" or at.metric[0].value.startswith("$")
-    assert any("Market clears" in s.value for s in at.success)
+    assert any("market balances" in s.value for s in at.success)
 
 
 def test_app_cap_mode_and_floor():
     at = run_app()
-    at.sidebar.radio[1].set_value("Absolute cap").run()
+    at.sidebar.radio[1].set_value("Fixed cap on total emissions").run()
     assert not at.exception
     at.sidebar.checkbox[0].check().run()       # price floor on
     assert not at.exception
@@ -43,6 +43,13 @@ def test_potential_column_converts_to_delta_e():
     t3, notes = dio.complete_techs(t2, firms)
     assert t3["delta_e"].tolist() == pytest.approx(techs["delta_e"].tolist())
     assert notes
+
+
+def test_upload_mode_without_files_shows_guide():
+    at = run_app()
+    at.sidebar.radio[0].set_value("My own files").run()
+    assert not at.exception
+    assert any("Upload a firm file" in i.value for i in at.info)
 
 
 def test_missing_optional_columns_use_sector_defaults():
