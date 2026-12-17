@@ -16,7 +16,7 @@ FIRM_OPTIONAL = ["p_y", "elasticity", "margin"]
 TECH_REQUIRED = ["sector", "tech", "mac"]   # plus one of delta_e or potential
 
 DEFAULTS = {"p_y": 100.0, "elasticity": 0.5, "margin": 0.10}
-PLAIN = {"p_y": "Selling price", "elasticity": "How much production responds", "margin": "Profit margin"}
+PLAIN = {"p_y": "Product price", "elasticity": "Supply elasticity", "margin": "Profit margin"}
 
 TOY_DIR = Path(__file__).resolve().parents[1] / "data" / "toy"
 
@@ -78,8 +78,8 @@ def complete_techs(techs: pd.DataFrame, firms: pd.DataFrame) -> tuple[pd.DataFra
         need = t["delta_e"].isna() & t["potential"].notna()
         t.loc[need, "delta_e"] = t.loc[need, "potential"] / t.loc[need, "sector"].map(q_by_sector)
         if need.any():
-            notes.append(f"Cut per tonne of product worked out from total potential and sector production "
-                         f"for {int(need.sum())} abatement options")
+            notes.append(f"delta_e derived from abatement potential and sector output for "
+                         f"{int(need.sum())} technologies")
     t["delta_e"] = t["delta_e"].astype(float)
     return t[["sector", "tech", "mac", "delta_e"]], notes
 
@@ -141,9 +141,8 @@ def sector_reach(firms: pd.DataFrame, techs: pd.DataFrame) -> list[str]:
     for s, g in firms.groupby("sector"):
         req = ((g["e_b"] - g["e_t"]) * g["q0"]).sum() / g["q0"].sum()
         if s in full and full[s] < req:
-            msgs.append(f"Sector {s}: even using every abatement option, firms cannot reach their targets on "
-                        f"average (options cut {full[s]:.3f}, targets need {req:.3f} per unit). "
-                        f"The sector will buy credits at any price.")
+            msgs.append(f"Sector {s}: full MACC (GEI reduction {full[s]:.3f}) is below the average required "
+                        f"reduction ({req:.3f}); the sector is a net buyer at any price.")
     return msgs
 
 
@@ -171,29 +170,28 @@ def to_latex(df: pd.DataFrame, caption: str = "", label: str = "", digits: int =
 # ------------------------------------------------------------------ data guide
 # One row per column the upload may contain. "Type" separates measured data from assumptions.
 FIRM_GUIDE = pd.DataFrame([
-    ["firm_id", "Required", "Data", "Firm name or code", "Text", "A1"],
-    ["sector", "Required", "Data", "Sector name. Must match the sector names in the technology file", "Text", "Cement"],
-    ["q0", "Required", "Data", "Production in the base year", "Million tonnes of product (or another unit, used throughout)", "10"],
-    ["e_b", "Required", "Data", "Emissions per unit of production in the base year (baseline GEI)", "tCO2e per tonne of product", "0.70"],
-    ["e_t", "Required", "Data", "Target emissions per unit of production (target GEI)", "tCO2e per tonne of product", "0.665"],
-    ["p_y", "Optional", "Assumption", "Selling price of the product", "USD per tonne of product", "60"],
-    ["elasticity", "Optional", "Assumption", "How much production changes when costs change. 0 means production never changes", "Number, usually 0 to 2", "0.5"],
-    ["margin", "Optional", "Assumption", "Profit as a share of sales", "Number between 0 and 1", "0.10"],
-], columns=["Column name", "Required?", "Type", "What it means", "Unit", "Example"])
+    ["firm_id", "Required", "Data", "Entity identifier", "Text", "A1"],
+    ["sector", "Required", "Data", "Sector; must match the technology table", "Text", "Cement"],
+    ["q0", "Required", "Data", "Baseline (forecast) output", "Mt product (any unit, used consistently)", "10"],
+    ["e_b", "Required", "Data", "Baseline GEI", "tCO2e per unit of output", "0.70"],
+    ["e_t", "Required", "Data", "Target GEI for the compliance year", "tCO2e per unit of output", "0.665"],
+    ["p_y", "Optional", "Assumption", "Product price", "USD per unit of output", "60"],
+    ["elasticity", "Optional", "Assumption", "Supply elasticity (0 = fixed output)", "Dimensionless", "0.5"],
+    ["margin", "Optional", "Assumption", "Baseline profit margin on revenue", "Share (0 to 1)", "0.10"],
+], columns=["Column", "Required", "Type", "Definition", "Unit", "Example"])
 
 TECH_GUIDE = pd.DataFrame([
-    ["sector", "Required", "Data", "Sector the option belongs to. Must match a sector in the firm file", "Text", "Cement"],
-    ["tech", "Required", "Data", "Name of the abatement option", "Text", "Waste heat recovery"],
-    ["mac", "Required", "Data or assumption", "Cost of cutting one tonne of CO2e with this option", "USD per tCO2e", "15"],
-    ["delta_e", "One of these two", "Data or assumption", "Cut in emissions per unit of production if a firm uses this option", "tCO2e per tonne of product", "0.03"],
-    ["potential", "One of these two", "Data or assumption", "Total emissions this option can cut across the whole sector. Used only if delta_e is empty", "Million tCO2e", "0.6"],
-], columns=["Column name", "Required?", "Type", "What it means", "Unit", "Example"])
+    ["sector", "Required", "Data", "Sector; must match the firm table", "Text", "Cement"],
+    ["tech", "Required", "Data", "Technology name", "Text", "Waste heat recovery"],
+    ["mac", "Required", "Data or assumption", "Marginal abatement cost", "USD per tCO2e", "15"],
+    ["delta_e", "Either delta_e or potential", "Data or assumption", "GEI reduction per unit of output", "tCO2e per unit of output", "0.03"],
+    ["potential", "Either delta_e or potential", "Data or assumption", "Sector-wide abatement potential; used where delta_e is empty", "MtCO2e", "0.6"],
+], columns=["Column", "Required", "Type", "Definition", "Unit", "Example"])
 
 UPLOAD_RULES = [
-    "Upload two files: one for firms, one for abatement options (technologies).",
-    "Each file can be CSV or Excel. For Excel, only the first sheet is read.",
-    "Column names must be written exactly as in the tables below, in lower case. Extra columns are ignored.",
-    "One row per firm in the firm file, and one row per abatement option in the technology file.",
-    "Use the same unit of production throughout (for example, million tonnes of product).",
-    "Optional columns can be left out or left empty. The tool then uses the sector values in the Assumptions tab.",
+    "Two tables: a firm table (one row per obligated entity) and a technology table (one row per MACC step).",
+    "CSV or Excel (first sheet only).",
+    "Column names exactly as below, lower case; additional columns are ignored.",
+    "Output units must be consistent across both tables (e.g. Mt of product), with GEI in tCO2e per unit of output.",
+    "Optional columns may be omitted or left empty; sector defaults from the Assumptions tab are then applied.",
 ]

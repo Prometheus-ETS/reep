@@ -18,138 +18,136 @@ st.set_page_config(page_title="CCTS Model Lab", layout="wide")
 CHART_WIDTH = 580  # pixels on screen; exports keep full journal size
 
 STATUS_TEXT = {
-    "cleared": "The market balances: credits offered equal credits wanted.",
-    "floor_binding": "The minimum price applies: sellers are left with credits nobody buys.",
-    "ceiling_binding": "The maximum price applies: buyers cannot find enough credits.",
-    "zero_price": "Credits are worth nothing: firms have more than enough without trading.",
-    "no_equilibrium": "No price balances the market: even the most expensive options cannot close the gap.",
+    "cleared": "Market clears.",
+    "floor_binding": "Price floor binds.",
+    "ceiling_binding": "Price ceiling binds.",
+    "zero_price": "Market is long at a zero price.",
+    "no_equilibrium": "No equilibrium within the search range: the full MACC cannot close the gap.",
 }
 
 FIRM_LABELS = {
-    "firm_id": "Firm", "sector": "Sector", "role": "Buyer or seller",
-    "q_baseline": "Production before policy", "q": "Production with policy",
-    "e_b": "Baseline emissions per unit", "e_t": "Target emissions per unit",
-    "intensity": "Actual emissions per unit", "emissions": "Total emissions",
-    "permitted": "Emissions allowed by target", "net_position": "Credits bought (+) or sold (-)",
+    "firm_id": "Firm", "sector": "Sector", "role": "Position",
+    "q_baseline": "Baseline output", "q": "Output",
+    "e_b": "Baseline GEI", "e_t": "Target GEI",
+    "intensity": "Achieved GEI", "emissions": "Emissions",
+    "permitted": "Permitted emissions", "net_position": "Net position (MtCO2e)",
 }
 PROFIT_LABELS = {
-    "firm_id": "Firm", "sector": "Sector", "profit_baseline": "Profit before policy",
-    "output_effect": "Change from production", "technology_effect": "Cost of cutting emissions",
-    "carbon_market_effect": "Credits bought or sold", "profit_change": "Total change in profit",
+    "firm_id": "Firm", "sector": "Sector", "profit_baseline": "Baseline profit",
+    "output_effect": "Output effect", "technology_effect": "Abatement cost",
+    "carbon_market_effect": "Carbon market effect", "profit_change": "Change in profit",
 }
-ROLE_WORDS = {"buyer": "Buyer", "seller": "Seller", "balanced": "Neither"}
+ROLE_WORDS = {"buyer": "Buyer", "seller": "Seller", "balanced": "Balanced"}
 
 # ================================================================= header
 st.title("CCTS Model Lab")
 st.markdown("**Subham Shrivastava**")
-st.caption("A simple model of India's carbon credit market (CCTS), built for the REEP paper. "
-           "Change the settings on the left and see what happens to prices, trading and emissions.")
+st.caption("Stylised partial-equilibrium model of India's Carbon Credit Trading Scheme, for the REEP paper.")
 summary = st.container()
 
 # =============================================================== sidebar: data
-st.sidebar.header("1. Data")
-source = st.sidebar.radio("Which data?", ["Example data (4 firms)", "My own files"])
+st.sidebar.header("Data")
+source = st.sidebar.radio("Dataset", ["Toy economy (4 firms)", "Upload firm-level data"])
 toy_firms, toy_techs = dio.load_toy()
 
-if source.startswith("Example"):
-    firms_raw, techs_raw, data_label = toy_firms, toy_techs, "Example data"
+if source.startswith("Toy"):
+    firms_raw, techs_raw, data_label = toy_firms, toy_techs, "Toy economy"
 else:
-    st.sidebar.caption("See the Data guide tab for the exact file layout.")
-    f_up = st.sidebar.file_uploader("Firm file (CSV or Excel)", type=["csv", "xlsx", "xls"])
-    t_up = st.sidebar.file_uploader("Technology file (CSV or Excel)", type=["csv", "xlsx", "xls"])
+    st.sidebar.caption("File layout: see the Data specification tab.")
+    f_up = st.sidebar.file_uploader("Firm table (CSV or Excel)", type=["csv", "xlsx", "xls"])
+    t_up = st.sidebar.file_uploader("Technology table (CSV or Excel)", type=["csv", "xlsx", "xls"])
     firms_raw = techs_raw = None
     if f_up and t_up:
         firms_raw, techs_raw = dio.read_table(f_up), dio.read_table(t_up)
-        data_label = f"Your data ({f_up.name}, {t_up.name})"
+        data_label = f"Uploaded data ({f_up.name}, {t_up.name})"
 
 # ========================================================== sidebar: policy
-st.sidebar.header("2. Policy")
+st.sidebar.header("Policy")
 mode_label = st.sidebar.radio(
-    "Type of target",
-    ["Emissions per unit (CCTS design)", "Fixed cap on total emissions"],
-    help="The CCTS sets a target for emissions per tonne of product. The fixed cap is shown for comparison: "
-         "it sets total emissions in advance, based on forecast production.")
-mode = "intensity" if mode_label.startswith("Emissions per unit") else "cap"
+    "Instrument",
+    ["Intensity standard (CCTS)", "Absolute cap"],
+    help="Intensity standard: baseline-and-credit, permitted emissions = target GEI x actual output. "
+         "Absolute cap: allocation fixed on forecast output.")
+mode = "intensity" if mode_label.startswith("Intensity") else "cap"
 stringency = st.sidebar.slider(
-    "How strict are the targets?", 0.0, 3.0, 1.0, 0.05,
-    help="1 means the targets as given. 2 means every firm must cut twice as much. 0 means no cut at all.")
+    "Target stringency (1 = targets as given)", 0.0, 3.0, 1.0, 0.05,
+    help="Scales each entity's required GEI reduction (baseline GEI minus target GEI).")
 
-shock_kind = st.sidebar.radio("Production compared with forecast", ["Same for all sectors", "Different by sector"])
+shock_kind = st.sidebar.radio("Output shock", ["Uniform", "By sector"], horizontal=True)
 output_shock = {}
 sectors_for_shock = sorted((firms_raw if firms_raw is not None else toy_firms)["sector"].unique())
-if shock_kind == "Same for all sectors":
-    pct = st.sidebar.slider("Production higher (+) or lower (-) than forecast, %", -30, 30, 0, 1)
+if shock_kind == "Uniform":
+    pct = st.sidebar.slider("Output relative to forecast (%)", -30, 30, 0, 1)
     output_shock = {"all": 1 + pct / 100}
 else:
     for s in sectors_for_shock:
-        pct = st.sidebar.slider(f"{s}: production vs forecast, %", -30, 30, 0, 1, key=f"shock_{s}")
+        pct = st.sidebar.slider(f"{s}: output relative to forecast (%)", -30, 30, 0, 1, key=f"shock_{s}")
         output_shock[s] = 1 + pct / 100
 
-use_floor = st.sidebar.checkbox("Set a minimum credit price")
-floor = st.sidebar.number_input("Minimum price (USD per tonne)", 0.0, value=10.0, step=1.0) if use_floor else 0.0
-use_ceiling = st.sidebar.checkbox("Set a maximum credit price")
-ceiling = st.sidebar.number_input("Maximum price (USD per tonne)", 0.0, value=100.0, step=1.0) if use_ceiling else 0.0
+use_floor = st.sidebar.checkbox("Price floor")
+floor = st.sidebar.number_input("Floor (USD/tCO2e)", 0.0, value=10.0, step=1.0) if use_floor else 0.0
+use_ceiling = st.sidebar.checkbox("Price ceiling")
+ceiling = st.sidebar.number_input("Ceiling (USD/tCO2e)", 0.0, value=100.0, step=1.0) if use_ceiling else 0.0
 
-st.sidebar.header("3. Model choices")
+st.sidebar.header("Model settings")
 macc_rule = st.sidebar.radio(
-    "How abatement options apply to firms in a sector",
+    "Sector MACC applied to firms",
     ["absolute", "proportional"],
-    format_func=lambda r: {"absolute": "Every firm can cut the same amount per tonne",
-                           "proportional": "Dirtier firms can cut more per tonne"}[r])
+    format_func=lambda r: {"absolute": "Uniform GEI reduction per technology",
+                           "proportional": "Scaled to firm baseline GEI"}[r])
 elasticity_on = st.sidebar.toggle(
-    "Firms can change how much they produce", value=True,
-    help="If off, production stays fixed and firms can only cut emissions per tonne.")
+    "Output response (supply elasticity)", value=True,
+    help="Off fixes output at baseline (elasticity zero).")
 
-st.sidebar.header("4. Downloads")
-note_in_exports = st.sidebar.checkbox("Add a source note under downloaded charts", value=False)
+st.sidebar.header("Export")
+note_in_exports = st.sidebar.checkbox("Source note on exported figures", value=False)
 
 # =================================================================== tabs
 tab_market, tab_macc, tab_firms, tab_tables, tab_assump, tab_guide, tab_scen = st.tabs(
-    ["Market", "Abatement costs", "Buyers and sellers", "Tables", "Assumptions", "Data guide",
-     "Scenario details"])
+    ["Market", "MACCs", "Net positions", "Tables", "Assumptions", "Data specification", "Scenario"])
 
 # --------------------------------------------------------- data guide (always)
 with tab_guide:
-    st.subheader("How to prepare your files")
+    st.subheader("Upload specification")
     for rule in dio.UPLOAD_RULES:
         st.markdown(f"- {rule}")
-    st.markdown("**Type** shows whether a column is measured data or an assumption you choose.")
-    st.markdown("#### File 1: firms")
+    st.markdown("**Type** distinguishes observed data from modelling assumptions.")
+    st.markdown("#### Firm table")
     st.dataframe(dio.FIRM_GUIDE, hide_index=True)
-    st.markdown("#### File 2: abatement options (technologies)")
+    st.markdown("#### Technology table (MACC)")
     st.dataframe(dio.TECH_GUIDE, hide_index=True)
     st.markdown("#### Templates")
-    st.caption("These are the example data. Replace the rows with your own and keep the column names.")
+    st.caption("Templates contain the toy economy.")
     g1, g2 = st.columns(2)
-    g1.download_button("Firm file template (CSV)", toy_firms.to_csv(index=False), "firms_template.csv",
+    g1.download_button("Firm table template (CSV)", toy_firms.to_csv(index=False), "firms_template.csv",
                        "text/csv", on_click="ignore")
-    g2.download_button("Technology file template (CSV)", toy_techs.to_csv(index=False), "techs_template.csv",
+    g2.download_button("Technology table template (CSV)", toy_techs.to_csv(index=False), "techs_template.csv",
                        "text/csv", on_click="ignore")
 
 if firms_raw is None:
     with summary:
-        st.info("Upload a firm file and a technology file in the sidebar, or choose the example data. "
-                "The Data guide tab shows the layout.")
+        st.info("Upload a firm table and a technology table, or select the toy economy. "
+                "Required layout: Data specification tab.")
     st.stop()
 
 errors, warnings = dio.check(firms_raw, techs_raw)
 if errors:
     with summary:
-        st.error("These files cannot be used yet:\n\n" + "\n".join(f"- {e}" for e in errors)
-                 + "\n\nThe Data guide tab shows the layout the tool expects.")
+        st.error("Data check failed:\n\n" + "\n".join(f"- {e}" for e in errors)
+                 + "\n\nSee the Data specification tab.")
     st.stop()
 
 # ------------------------------------------------------------ assumptions
 with tab_assump:
-    st.subheader("Values the tool assumes")
-    st.caption("Used only where your firm file leaves these columns out or empty. You can edit them here.")
+    st.subheader("Default parameters by sector")
+    st.caption("Applied only where the firm table omits these columns or leaves them empty. Editable.")
     defaults = st.data_editor(
         dio.sector_defaults(firms_raw), hide_index=True, disabled=["sector"], key=f"defaults_{data_label}",
         column_config={
             "sector": st.column_config.TextColumn("Sector"),
-            "p_y": st.column_config.NumberColumn("Selling price (USD per tonne)", min_value=0.0),
-            "elasticity": st.column_config.NumberColumn("How much production responds", min_value=0.0),
-            "margin": st.column_config.NumberColumn("Profit margin (0 to 1)", min_value=0.0, max_value=1.0),
+            "p_y": st.column_config.NumberColumn("Product price (USD/unit)", min_value=0.0),
+            "elasticity": st.column_config.NumberColumn("Supply elasticity", min_value=0.0),
+            "margin": st.column_config.NumberColumn("Profit margin", min_value=0.0, max_value=1.0),
         },
     )
 
@@ -159,23 +157,23 @@ warnings += dio.sector_reach(firms, techs)
 
 with tab_assump:
     if fill_notes or tech_notes:
-        st.markdown("**Filled in by the tool for this run:**")
+        st.markdown("**Defaults applied in this run:**")
         for n in fill_notes + tech_notes:
             st.markdown(f"- {n}")
     else:
-        st.markdown("Your firm file has its own values for all of these, so the table above is not used.")
-    st.subheader("How the model works")
+        st.markdown("The firm table supplies all three parameters; defaults are not used.")
+    st.subheader("Model assumptions")
     st.markdown("""
-- Each firm has a target for **emissions per tonne of product**. If it does better than its target, it earns
-  credits it can sell. If it does worse, it must buy credits.
-- Each firm uses **every abatement option that costs less than the credit price**. If the price lands exactly
-  on an option's cost, firms use only part of that option, just enough to balance the market.
-- The **credit price** is the price at which credits offered equal credits wanted.
-- Firms can **produce more or less** when their costs change (unless you switch this off).
-- **Product prices stay fixed**: firms cannot pass carbon costs on to their customers. Changes in production,
-  especially under a fixed cap, are therefore probably larger than in reality.
-- The model covers **one compliance year**. Firms cannot save credits for later years (no banking yet).
-- Trading is free and every firm can trade with every other firm.
+- Baseline-and-credit: entities below target GEI are issued CCCs equal to (target GEI minus achieved GEI) x output;
+  entities above target surrender the difference. Cap mode allocates on forecast output instead.
+- Firms adopt every technology with MAC at or below the CCC price. When the price sits on a MAC step, the marginal
+  technology is partially adopted so that the market clears.
+- Constant-elasticity supply response to the change in unit cost (net carbon cost plus abatement cost).
+- Price-taking in product markets with fixed product prices, so no cost pass-through. Output responses, particularly
+  under the cap, should be read as upper bounds.
+- Static, single compliance period: no banking or borrowing.
+- Competitive, frictionless CCC market: no transaction costs, no market power.
+- Profit change uses a constant baseline unit margin, so the output effect is an upper bound on the loss.
 """)
 
 if use_floor and use_ceiling and floor > ceiling:
@@ -191,32 +189,32 @@ policy = Policy(mode=mode, stringency=stringency, output_shock=output_shock,
 market = Market(firms, techs, policy)
 result = market.solve()
 sid = charts.scenario_id(firms, techs, policy)
-short_mode = "Intensity target" if mode == "intensity" else "Fixed cap"
+short_mode = "Intensity standard" if mode == "intensity" else "Absolute cap"
 note = f"{data_label.split(' (')[0]}. {short_mode}. Scenario {sid}."
 
 # ============================================================== summary
 t = result.totals
 with summary:
     m = st.columns(6)
-    m[0].metric("Credit price", f"${result.price:,.2f}", help="USD per tonne of CO2e")
-    m[1].metric("Credits traded", f"{t['traded_volume']:,.3f} Mt", help="Million tonnes of CO2e")
-    m[2].metric("Firms buying / selling", f"{t['n_buyers']} / {t['n_sellers']}")
-    m[3].metric("Total emissions", f"{t['emissions']:,.2f} Mt",
-                delta=f"{t['emissions'] - t['baseline_emissions']:+,.2f} Mt vs no policy", delta_color="inverse")
-    m[4].metric("Allowed by targets", f"{t['permitted']:,.2f} Mt")
-    m[5].metric("Change in production", f"{t['output_change_pct']:+.2f}%")
+    m[0].metric("CCC price", f"${result.price:,.2f}", help="USD per tCO2e")
+    m[1].metric("Traded volume", f"{t['traded_volume']:,.3f} Mt")
+    m[2].metric("Buyers / sellers", f"{t['n_buyers']} / {t['n_sellers']}")
+    m[3].metric("Covered emissions", f"{t['emissions']:,.2f} Mt",
+                delta=f"{t['emissions'] - t['baseline_emissions']:+,.2f} Mt vs BAU", delta_color="inverse")
+    m[4].metric("Permitted emissions", f"{t['permitted']:,.2f} Mt")
+    m[5].metric("Output change", f"{t['output_change_pct']:+.2f}%")
 
     msg = STATUS_TEXT[result.status]
     if result.status == "floor_binding":
-        msg += f" Unsold credits: {-result.imbalance:,.3f} Mt. This is how much a regulator would need to withdraw."
+        msg += f" Excess supply of {-result.imbalance:,.3f} MtCO2e at the floor (volume to withdraw)."
     elif result.status in ("ceiling_binding", "no_equilibrium"):
-        msg += f" Missing credits: {result.imbalance:,.3f} Mt."
+        msg += f" Excess demand of {result.imbalance:,.3f} MtCO2e."
     if result.status == "cleared" and 0 < result.partial_share < 1:
-        msg += (f" At this price firms use {100 * result.partial_share:.1f}% of the option that costs "
-                f"${result.price:,.2f}.")
+        msg += (f" Marginal technology (MAC ${result.price:,.2f}) partially adopted: "
+                f"{100 * result.partial_share:.1f}%.")
     (st.success if result.status == "cleared" else st.warning)(msg)
     if warnings:
-        with st.expander(f"{len(warnings)} thing(s) to check in the data"):
+        with st.expander(f"Data warnings ({len(warnings)})"):
             for w in warnings:
                 st.warning(w)
 
@@ -234,7 +232,7 @@ def chart_block(name: str, build, explain: str):
     for col, fmt, mime in zip(cols[:3], ["pdf", "svg", "png"], ["application/pdf", "image/svg+xml", "image/png"]):
         col.download_button(fmt.upper(), charts.fig_bytes(fig_x, fmt), f"{stem}.{fmt}", mime,
                             key=f"{stem}_{fmt}", on_click="ignore")
-    cols[3].download_button("Chart data (CSV)", data.to_csv(index=False), f"{stem}.csv", "text/csv",
+    cols[3].download_button("Data (CSV)", data.to_csv(index=False), f"{stem}.csv", "text/csv",
                             key=f"{stem}_csv", on_click="ignore")
     plt.close(fig_x)
 
@@ -244,7 +242,7 @@ def table_block(name: str, df: pd.DataFrame, caption: str):
     c = st.columns([1, 1.4, 4])
     c[0].download_button("CSV", df.to_csv(index=False), f"{name}_{sid}.csv", "text/csv",
                          key=f"{name}_csv", on_click="ignore")
-    c[1].download_button("LaTeX table", dio.to_latex(df, caption=caption, label=f"tab:{name}"),
+    c[1].download_button("LaTeX (booktabs)", dio.to_latex(df, caption=caption, label=f"tab:{name}"),
                          f"{name}_{sid}.tex", "text/plain", key=f"{name}_tex", on_click="ignore")
 
 
@@ -252,45 +250,42 @@ def table_block(name: str, df: pd.DataFrame, caption: str):
 with tab_market:
     top = int(10 * -(-max(100, 1.5 * market.macs.max()) // 10))
     start = min(top, int(10 * -(-max(1.25 * result.price, 1.1 * market.macs.max()) // 10)))
-    p_max = st.slider("Highest price shown on the chart (USD)", 10, top, start, step=10, key="pmax")
+    p_max = st.slider("Price axis maximum (USD/tCO2e)", 10, top, start, step=10, key="pmax")
     chart_block("market_curves", lambda n: charts.market_curves(market, result, p_max=p_max, note=n),
-                "Solid line: credits that buyers need at each price. Dashed line: credits that sellers offer. "
-                "The dot is where they meet.")
+                "CCC demand and supply schedules.")
 
 with tab_macc:
     sector = st.selectbox("Sector", sorted(firms["sector"].unique()))
     chart_block(f"macc_{sector}", lambda n: charts.macc_chart(market, result, sector, note=n),
-                "Each block is one abatement option: its height is the cost per tonne, its width is how much it "
-                "can cut. Dark grey is what firms use at the current credit price.")
+                "Dark grey: abatement adopted at the equilibrium price.")
 
 with tab_firms:
     chart_block("net_positions", lambda n: charts.net_positions(result, note=n),
-                "Bars to the right: firms that buy credits. Bars to the left: firms that sell credits.")
+                "Positive: net buyers. Negative: net sellers.")
 
 with tab_tables:
     f = result.firms.copy()
     f["role"] = f["role"].map(ROLE_WORDS)
-    st.subheader("Results by firm")
-    table_block("firm_results", f[list(FIRM_LABELS)].round(4).rename(columns=FIRM_LABELS), "Results by firm")
+    st.subheader("Firm-level results")
+    table_block("firm_results", f[list(FIRM_LABELS)].round(4).rename(columns=FIRM_LABELS), "Firm-level results")
 
-    st.subheader("Where each firm's profit change comes from")
-    st.caption("USD million if production is in million tonnes.")
+    st.subheader("Profit decomposition")
+    st.caption("USD million if output is in Mt.")
     table_block("profit_change", f[list(PROFIT_LABELS)].round(3).rename(columns=PROFIT_LABELS),
-                "Sources of the change in profit")
+                "Decomposition of the change in profit")
 
-    st.subheader("Results by sector")
+    st.subheader("Sector-level results")
     sec = f.groupby("sector").agg(
-        **{"Total emissions": ("emissions", "sum"), "Emissions allowed by target": ("permitted", "sum"),
-           "Credits bought (+) or sold (-)": ("net_position", "sum"),
-           "Total change in profit": ("profit_change", "sum")},
+        **{"Emissions": ("emissions", "sum"), "Permitted emissions": ("permitted", "sum"),
+           "Net position (MtCO2e)": ("net_position", "sum"),
+           "Change in profit": ("profit_change", "sum")},
     ).reset_index().rename(columns={"sector": "Sector"}).round(3)
-    table_block("sector_results", sec, "Results by sector")
+    table_block("sector_results", sec, "Sector-level results")
 
 with tab_scen:
-    st.markdown(f"**Scenario code:** `{sid}`")
-    st.caption("This code is printed on every download. The same data and settings always give the same code, "
-               "so any chart can be traced back to how it was made.")
+    st.markdown(f"**Scenario ID:** `{sid}`")
+    st.caption("Hash of data and settings; stamped on every export for reproducibility.")
     st.json({"data": data_label, "settings": asdict(policy)})
-    st.download_button("Download these settings (JSON)", json.dumps(
+    st.download_button("Scenario settings (JSON)", json.dumps(
         {"scenario": sid, "data": data_label, "settings": asdict(policy)}, indent=2, default=str),
         f"scenario_{sid}.json", "application/json", on_click="ignore")

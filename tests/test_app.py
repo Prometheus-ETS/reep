@@ -23,12 +23,12 @@ def test_app_runs_on_toy_data():
     at = run_app()
     assert not at.exception
     assert at.metric[0].value == "$40.00" or at.metric[0].value.startswith("$")
-    assert any("market balances" in s.value for s in at.success)
+    assert any("Market clears" in s.value for s in at.success)
 
 
 def test_app_cap_mode_and_floor():
     at = run_app()
-    at.sidebar.radio[1].set_value("Fixed cap on total emissions").run()
+    at.sidebar.radio[1].set_value("Absolute cap").run()
     assert not at.exception
     at.sidebar.checkbox[0].check().run()       # price floor on
     assert not at.exception
@@ -47,9 +47,9 @@ def test_potential_column_converts_to_delta_e():
 
 def test_upload_mode_without_files_shows_guide():
     at = run_app()
-    at.sidebar.radio[0].set_value("My own files").run()
+    at.sidebar.radio[0].set_value("Upload firm-level data").run()
     assert not at.exception
-    assert any("Upload a firm file" in i.value for i in at.info)
+    assert any("Upload a firm table" in i.value for i in at.info)
 
 
 def test_missing_optional_columns_use_sector_defaults():
