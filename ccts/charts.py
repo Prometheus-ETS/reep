@@ -19,7 +19,14 @@ import matplotlib.pyplot as plt  # noqa: E402
 import numpy as np  # noqa: E402
 import pandas as pd  # noqa: E402
 
+from matplotlib import font_manager  # noqa: E402
+
 from .model import Market, Policy, Result  # noqa: E402
+
+# Bundle the font so figures look the same on every machine (Liberation Sans is metric-compatible with Arial).
+_FONT_DIR = Path(__file__).resolve().parent / "fonts"
+for _f in _FONT_DIR.glob("*.ttf"):
+    font_manager.fontManager.addfont(str(_f))
 
 # ----------------------------------------------------------------------- style
 TEXT_WIDTH_IN = 6.5          # full text width of a journal page
@@ -33,7 +40,8 @@ GRID = "#e6e6e6"
 
 STYLE = {
     "font.family": "sans-serif",
-    "font.sans-serif": ["Arial", "Helvetica", "Liberation Sans", "DejaVu Sans"],
+    "font.sans-serif": ["Liberation Sans", "Arial", "Helvetica", "DejaVu Sans"],
+    "mathtext.default": "regular",
     "font.size": 10,
     "axes.labelsize": 10,
     "axes.titlesize": 10,
@@ -171,6 +179,17 @@ def net_positions(result: Result, note: str | None = None):
 
 
 # ---------------------------------------------------------------------- export
+def fig_bytes(fig, fmt: str) -> bytes:
+    """Render a figure to bytes (pdf, svg or png) with the house style, for download buttons."""
+    import io
+
+    buf = io.BytesIO()
+    kw = {"dpi": 300} if fmt == "png" else {}
+    with plt.rc_context(STYLE):
+        fig.savefig(buf, format=fmt, bbox_inches="tight", pad_inches=0.05, **kw)
+    return buf.getvalue()
+
+
 def export(fig, data: pd.DataFrame, outdir: str | Path, name: str, scenario: str) -> list[Path]:
     """Write PDF, SVG, 300 dpi PNG and the CSV behind the chart, stamped with the scenario ID."""
     outdir = Path(outdir)
